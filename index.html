@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Advanced FPV Framework — Lätt att spela, kraftfull kod</title>
+<style>
+  :root{--bg:#0b1220;--panel:#0f1724;--accent:#55d6c2;--muted:#9fb0c8;--text:#e9f6ff}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#04141f,#071829);color:var(--text)}
+  .wrap{max-width:1400px;margin:12px auto;padding:12px}
+  header{display:flex;align-items:center;gap:12px}
+  h1{margin:0;font-size:18px}
+  canvas{display:block;width:100%;height:70vh;border-radius:10px;background:#071621;box-shadow:0 14px 40px rgba(2,6,12,0.7)}
+  .controls{display:flex;gap:8px;margin-top:10px;align-items:center}
+  .panel{background:var(--panel);padding:10px;border-radius:10px}
+  button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:#042;cursor:pointer;font-weight:700}
+  .muted{color:var(--muted);font-size:13px}
+  .right{margin-left:auto}
+  .small{font-size:13px}
+  #overlay{position:fixed;left:18px;bottom:18px;color:var(--text);font-weight:700}
+  #centerMsg{position:fixed;left:50%;top:12px;transform:translateX(-50%);color:#cff}
+  .ui-row{display:flex;gap:8px;align-items:center}
+  .sidebar{position:fixed;right:18px;top:18px;width:300px;padding:12px;background:rgba(255,255,255,0.02);border-radius:12px}
+  input[type=range]{width:120px}
+  .mini{font-size:12px;color:var(--muted)}
+  footer{color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Advanced FPV Framework</h1>
+        <div class="muted">Ett modulärt FPV/arena-ramverk: avancerad kod, enkel spelbarhet. Kopiera filen till GitHub som index.html.</div>
+      </div>
+      <div class="right panel small">Kontroller: WASD + mus (klick för pointer lock). E = plocka upp / F = växla vapen</div>
+    </header>
+
+    <canvas id="view" width="1280" height="720"></canvas>
+
+    <div class="controls">
+      <div class="panel">HP: <span id="hp">100</span></div>
+      <div class="panel">Ammo: <span id="ammo">—</span></div>
+      <div class="panel">Score: <span id="score">0</span></div>
+      <div class="panel right"><button id="btnRestart">Starta / Reset</button> <button id="btnPause" class="muted small">Pausa</button></div>
+    </div>
+
+    <footer class="muted">Modulärt, kommenterat och klart att bygga vidare på — säg vilken del du vill anpassa så ändrar jag koden.</footer>
+  </div>
+
+  <div id="overlay">FPS: <span id="fps">0</span></div>
+  <div id="centerMsg"></div>
+
+  <div class="sidebar panel">
+    <div class="ui-row"><label class="mini">Fiende‑antal</label><input id="enemyCount" type="range" min="3" max="30" value="10" /> <span id="enemyCountVal">10</span></div>
+    <div class="ui-row"><label class="mini">Vapenstyrka</label><input id="weaponPow" type="range" min="5" max="60" value="20" /> <span id="weaponPowVal">20</span></div>
+    <div style="margin-top:8px" class="mini">Snabbare inställningar för att prova svårighetsnivåer. Inställningarna sparas automatiskt i localStorage.</div>
+  </div>
+
+<script>
+/* Advanced FPV Framework
+   - Single-file, modular structure (classes & systems)
+   - Features: camera + pointer-lock, weapons (switchable), pickups, enemies with basic steering & states, minimap, UI, settings
+   - Designed so developer can extend systems: replace renderer, add sprites, AI behaviors, networking, etc.
+*/
+
+(() => {
+  // -------------------------- Utilities --------------------------
+  const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+  const rand = (a,b) => Math.random()*(b-a)+a;
+  const now = ()=>performance.now();
+
+  // -------------------------- Canvas & View --------------------------
+  const canvas = document.getElementById('view');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // -------------------------- Game State --------------------------
+  const State = {
+    running:false, paused:false, score:0, enemies:[], bullets:[], pickups:[], time:0
+  };
+
+  // -------------------------- Player --------------------------
+  class Player {
+    constructor(){ this.x=160; this.y=160; this.ang=0; this.hp=100; this.speed=180; this.turnSpeed=0.004; this.currentWeapon='pistol'; this.weapons={}; this.initWeapons(); }
+    initWeapons(){ this.weapons['pistol'] = new Weapon('Pistol', {rate:6, dmg:12, spread:0.08, mag:12}); this.weapons['shotgun'] = new Weapon('Shotgun',{rate:1.2,dmg:18,spread:0.5,mag:6,pellets:6}); this.weapons['laser'] = new Weapon('Laser',{rate:2,dmg:8,spread:0.02,mag:40}); }
+    switchWeapon(name){ if(this.weapons[name]) this.currentWeapon = name; }
+    getWeapon(){ return this.weapons[this.currentWeapon]; }
+  }
+
+  // -------------------------- Weapon --------------------------
+  class Weapon{
+    constructor(name, opt){ this.name=name; this.rate=opt.rate||4; this.dmg=opt.dmg||10; this.spread=opt.spread||0.05; this.mag=opt.mag||10; this.pellets=opt.pellets||1; this.cool=0; }
+    tryFire(x,y,ang,owner){ if(this.cool>0) return []; this.cool = 1/this.rate; const bullets=[]; for(let p=0;p<this.pellets;p++){ const a = ang + (Math.random()-0.5)*this.spread; bullets.push(createBullet(x,y,a,this.dmg,owner)); } return bullets; }
+    update(dt){ this.cool = Math.max(0, this.cool - dt); }
+  }
+
+  // -------------------------- Bullet --------------------------
+  function createBullet(x,y,ang,dmg,owner){ return {x,y,ang,v:900,life:1.8,dmg,owner}; }
+
+  // -------------------------- Enemy --------------------------
+  class Enemy{
+    constructor(x,y){ this.x=x; this.y=y; this.hp=40; this.r=14; this.speed=60; this.state='idle'; this.wander=rand(0,Math.PI*2); }
+    update(dt,player){
+      const dx = player.x - this.x, dy = player.y - this.y; const d = Math.hypot(dx,dy);
+      if(d < 260 && !lineIntersectsWall(this.x,this.y,player.x,player.y)){
+        // chase
+        this.state='chase'; this.x += (dx/d)*this.speed*dt; this.y += (dy/d)*this.speed*dt;
+        if(d < 26){ player.hp -= 25*dt; }
+      } else {
+        // idle wander
+        this.state='idle'; this.wander += dt*0.8; this.x += Math.cos(this.wander)*12*dt; this.y += Math.sin(this.wander)*12*dt;
+      }
+    }
+  }
+
+  // -------------------------- World / Map (simple grid walls) --------------------------
+  const MAP = {cols:16,rows:12,tile:64,data:[]};
+  function generateMap(){ MAP.data = new Array(MAP.cols*MAP.rows).fill(0);
+    // border walls
+    for(let x=0;x<MAP.cols;x++){ MAP.data[x]=1; MAP.data[(MAP.rows-1)*MAP.cols + x]=1; }
+    for(let y=0;y<MAP.rows;y++){ MAP.data[y*MAP.cols]=1; MAP.data[y*MAP.cols + (MAP.cols-1)]=1; }
+    // some obstacles
+    for(let i=0;i<30;i++){ const x=rand(2,MAP.cols-2)|0, y=rand(2,MAP.rows-2)|0; MAP.data[y*MAP.cols + x]=1; }
+  }
+  function isWallAt(px,py){ const i = Math.floor(px/MAP.tile), j = Math.floor(py/MAP.tile); if(i<0||j<0||i>=MAP.cols||j>=MAP.rows) return true; return MAP.data[j*MAP.cols + i] !== 0; }
+  function lineIntersectsWall(x0,y0,x1,y1){ const steps = Math.ceil(Math.hypot(x1-x0,y1-y0)/6); for(let s=1;s<=steps;s++){ const t=s/steps; const x = x0 + (x1-x0)*t; const y = y0 + (y1-y0)*t; if(isWallAt(x,y)) return true; } return false; }
+
+  // -------------------------- Systems --------------------------
+  const player = new Player();
+
+  function spawnEnemies(n){ State.enemies.length=0; for(let i=0;i<n;i++){ let x=rand(96, MAP.cols*MAP.tile-96), y=rand(96, MAP.rows*MAP.tile-96); if(isWallAt(x,y)){ i--; continue; } State.enemies.push(new Enemy(x,y)); } }
+
+  function spawnPickups(n){ State.pickups.length=0; for(let i=0;i<n;i++){ let x=rand(96, MAP.cols*MAP.tile-96), y=rand(96, MAP.rows*MAP.tile-96); if(isWallAt(x,y)){ i--; continue; } State.pickups.push({x,y,type: Math.random()<0.4?'hp':'ammo'}); } }
+
+  // -------------------------- Input --------------------------
+  const keys = {}; window.addEventListener('keydown', e=>keys[e.key.toLowerCase()]=true); window.addEventListener('keyup', e=>keys[e.key.toLowerCase()]=false);
+  // pointer lock look
+  let mouseDX=0, mouseDY=0; canvas.addEventListener('click', ()=>canvas.requestPointerLock && canvas.requestPointerLock());
+  document.addEventListener('mousemove', e=>{ if(document.pointerLockElement===canvas){ mouseDX += e.movementX; mouseDY += e.movementY; } });
+  canvas.addEventListener('mousedown', e=>{ if(e.button===0) tryFire(); });
+
+  function tryFire(){ const w = player.getWeapon(); const bullets = w.tryFire(player.x, player.y, player.ang, 'player'); if(bullets.length){ State.bullets.push(...bullets); } }
+
+  // weapon switch & pickup
+  window.addEventListener('keydown', e=>{ if(e.key.toLowerCase()==='f'){ // pick up if near
+      for(let i=0;i<State.pickups.length;i++){ const p=State.pickups[i]; if(Math.hypot(p.x-player.x,p.y-player.y) < 40){ if(p.type==='hp'){ player.hp = Math.min(100, player.hp+35); } else { // ammo -> refill all weapons a bit
+            for(const k in player.weapons){ player.weapons[k].mag += 6; }
+          } State.pickups.splice(i,1); break; } }
+    }
+    if(e.key.toLowerCase()==='q'){ // switch weapon previous
+      const keys = Object.keys(player.weapons); const idx = keys.indexOf(player.currentWeapon); player.switchWeapon(keys[(idx-1+keys.length)%keys.length]); updateUI(); }
+    if(e.key.toLowerCase()==='e'){ const keys = Object.keys(player.weapons); const idx = keys.indexOf(player.currentWeapon); player.switchWeapon(keys[(idx+1)%keys.length]); updateUI(); }
+  });
+
+  // -------------------------- UI helpers --------------------------
+  const hpEl = document.getElementById('hp'); const ammoEl = document.getElementById('ammo'); const scoreEl = document.getElementById('score'); const fpsEl = document.getElementById('fps'); const centerMsg = document.getElementById('centerMsg');
+  const enemySlider = document.getElementById('enemyCount'); const enemyVal = document.getElementById('enemyCountVal'); const weaponPow = document.getElementById('weaponPow'); const weaponPowVal = document.getElementById('weaponPowVal');
+  enemyVal.textContent = enemySlider.value; weaponPowVal.textContent = weaponPow.value;
+  enemySlider.addEventListener('input', ()=>{ enemyVal.textContent = enemySlider.value; }); weaponPow.addEventListener('input', ()=>{ weaponPowVal.textContent = weaponPow.value; });
+
+  function updateUI(){ hpEl.textContent = Math.floor(player.hp); const w = player.getWeapon(); ammoEl.textContent = w.mag || '\u221e'; scoreEl.textContent = Math.floor(State.score); }
+
+  // -------------------------- Game loop --------------------------
+  let lastTime = now(), fpsCounter=0, fpsTime=0;
+  function gameLoop(){ const t = now(); const dt = Math.min(0.05, (t-lastTime)/1000); lastTime = t; if(!State.running){ requestAnimationFrame(gameLoop); draw(); return; }
+
+    // player look & movement
+    player.ang += mouseDX * player.turnSpeed; mouseDX=0; mouseDY=0;
+    let mvx=0, mvy=0; if(keys['w']){ mvx += Math.cos(player.ang); mvy += Math.sin(player.ang); } if(keys['s']){ mvx -= Math.cos(player.ang); mvy -= Math.sin(player.ang); } if(keys['a']){ mvx += Math.cos(player.ang - Math.PI/2); mvy += Math.sin(player.ang - Math.PI/2); } if(keys['d']){ mvx += Math.cos(player.ang + Math.PI/2); mvy += Math.sin(player.ang + Math.PI/2); }
+    const mag = Math.hypot(mvx,mvy) || 1; player.x += (mvx/mag) * player.speed * dt; player.y += (mvy/mag) * player.speed * dt;
+    // clamp inside map
+    player.x = clamp(player.x, 32, MAP.cols*MAP.tile-32); player.y = clamp(player.y, 32, MAP.rows*MAP.tile-32);
+
+    // update weapons (cooldowns)
+    for(const k in player.weapons) player.weapons[k].update(dt);
+
+    // update bullets
+    for(let i=State.bullets.length-1;i>=0;i--){ const b=State.bullets[i]; b.x += Math.cos(b.ang-Math.PI/2)*b.v*dt; b.y += Math.sin(b.ang-Math.PI/2)*b.v*dt; b.life -= dt; if(b.life<=0 || isWallAt(b.x,b.y)){ State.bullets.splice(i,1); continue; }
+      // hit enemies
+      for(let j=State.enemies.length-1;j>=0;j--){ const e=State.enemies[j]; const d = Math.hypot(e.x-b.x,e.y-b.y); if(d < e.r+4){ e.hp -= b.dmg; State.bullets.splice(i,1); if(e.hp<=0){ State.enemies.splice(j,1); State.score += 50; } break; } }
+    }
+
+    // enemy updates
+    for(const e of State.enemies) e.update(dt, player);
+
+    // pickups do nothing but exist
+
+    // small auto-spawn to keep gameplay interesting
+    if(State.enemies.length < enemySlider.value){ spawnEnemies(enemySlider.value|0); }
+    if(State.pickups.length < 6 && Math.random()<0.01) spawnPickups(1);
+
+    // update UI & fps
+    updateUI(); State.time += dt;
+    fpsTime += dt; fpsCounter++; if(fpsTime > 0.7){ fpsEl.textContent = Math.round(fpsCounter/fpsTime); fpsCounter=0; fpsTime=0; }
+
+    requestAnimationFrame(gameLoop);
+  }
+
+  // -------------------------- Rendering (2.5D simple projection) --------------------------
+  function render(){ ctx.clearRect(0,0,W,H);
+    // sky & floor
+    const sky = ctx.createLinearGradient(0,0,0,H/2); sky.addColorStop(0,'#6fb7e6'); sky.addColorStop(1,'#0c2b3a'); ctx.fillStyle = sky; ctx.fillRect(0,0,W,H/2);
+    ctx.fillStyle = '#13303a'; ctx.fillRect(0,H/2,W,H/2);
+
+    // draw grid for map (simple top-down projection to give depth cues)
+    const cols = MAP.cols, rows = MAP.rows, t = MAP.tile;
+    for(let j=0;j<rows;j++) for(let i=0;i<cols;i++){ if(MAP.data[j*cols+i]===1){ const wx = i*t + t/2, wy = j*t + t/2; const p = project(wx,wy); if(p){ ctx.fillStyle='#567'; ctx.fillRect(p.sx - p.size/2, p.sy - p.size/2, p.size, p.size); } } }
+
+    // draw pickups
+    for(const p of State.pickups){ const pr = project(p.x,p.y); if(!pr) continue; ctx.fillStyle = p.type==='hp'? '#6ff': '#ffd86b'; ctx.beginPath(); ctx.arc(pr.sx, pr.sy - pr.size*0.2, Math.max(4,pr.size*0.12),0,Math.PI*2); ctx.fill(); }
+
+    // draw enemies
+    for(const e of State.enemies){ const p = project(e.x,e.y); if(!p) continue; const h = p.size*1.6; ctx.fillStyle = '#ff6b6b'; ctx.fillRect(p.sx - p.size/2, p.sy - h/2, p.size, h); // hp
+      ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(p.sx - p.size/2, p.sy - h/2 - 10, p.size, 6); ctx.fillStyle='#7fff7f'; ctx.fillRect(p.sx - p.size/2, p.sy - h/2 - 10, p.size * (e.hp/40), 6); }
+
+    // draw bullets
+    for(const b of State.bullets){ const p = project(b.x,b.y); if(!p) continue; ctx.fillStyle='#fff35c'; ctx.fillRect(p.sx-2, p.sy-2, 4,4); }
+
+    // crosshair
+    ctx.fillStyle='rgba(255,255,255,0.9)'; ctx.fillRect(W/2 - 2, H/2 - 12, 4, 24); ctx.fillRect(W/2 - 12, H/2 - 2, 24, 4);
+
+    // minimap (top-left small)
+    drawMiniMap();
+  }
+
+  function project(wx,wy){ // world coords -> screen projection
+    const dx = wx - player.x, dy = wy - player.y; const depth = dx*Math.cos(player.ang) + dy*Math.sin(player.ang); if(depth <= 10) return null; const right = dx*Math.cos(player.ang + Math.PI/2) + dy*Math.sin(player.ang + Math.PI/2); const sx = W/2 + right * (400 / depth); const sy = H/2 + (200 / depth); const size = 900 / depth; return {sx,sy,size,depth}; }
+
+  function drawMiniMap(){ const mx = 12, my = 12, mw = 180, mh = 140; ctx.save(); ctx.globalAlpha = 0.9; ctx.fillStyle='rgba(8,12,20,0.7)'; ctx.fillRect(mx,my,mw,mh); const scale = 8; // small
+    // map tiles
+    for(let j=0;j<MAP.rows;j++) for(let i=0;i<MAP.cols;i++){ if(MAP.data[j*MAP.cols+i]===1){ ctx.fillStyle = '#99a'; ctx.fillRect(mx + i*scale, my + j*scale, scale, scale); } }
+    // player
+    ctx.fillStyle = '#7ff'; ctx.fillRect(mx + player.x/ MAP.tile * scale - 2, my + player.y/ MAP.tile * scale - 2, 4,4);
+    // enemies
+    for(const e of State.enemies){ ctx.fillStyle='#f66'; ctx.fillRect(mx + e.x/ MAP.tile * scale - 2, my + e.y/ MAP.tile * scale - 2, 4,4); }
+    ctx.restore(); }
+
+  // -------------------------- Public API controls --------------------------
+  const btnRestart = document.getElementById('btnRestart'); btnRestart.addEventListener('click', ()=>{ start(true); });
+  document.getElementById('btnPause').addEventListener('click', ()=>{ State.running = !State.running; document.getElementById('btnPause').textContent = State.running? 'Pausa' : 'Fortsätt'; });
+
+  // -------------------------- Start / Reset --------------------------
+  function start(resetAll=false){ if(resetAll){ generateMap(); State.score=0; player.hp=100; }
+    // load settings
+    const enemyN = parseInt(localStorage.getItem('adv_enemy')||document.getElementById('enemyCount').value);
+    const pow = parseFloat(localStorage.getItem('adv_power')||document.getElementById('weaponPow').value);
+    document.getElementById('enemyCount').value = enemyN; document.getElementById('weaponPow').value = pow; document.getElementById('enemyCountVal').textContent=enemyN; document.getElementById('weaponPowVal').textContent=pow;
+    // adjust weapon damage globally
+    for(const k in player.weapons) player.weapons[k].dmg = Math.max(4, player.weapons[k].dmg * (pow/20));
+    State.enemies=[]; State.bullets=[]; State.pickups=[]; spawnEnemies(enemyN); spawnPickups(6); State.running = true; requestAnimationFrame(gameLoop);
+  }
+
+  // save settings periodically
+  setInterval(()=>{ localStorage.setItem('adv_enemy', document.getElementById('enemyCount').value); localStorage.setItem('adv_power', document.getElementById('weaponPow').value); }, 1000);
+
+  // -------------------------- Render loop wrapper --------------------------
+  function draw(){ render(); }
+  function gameLoop(){ draw(); requestAnimationFrame(gameLoop); }
+
+  // expose debug
+  window._ADV = {State, player, spawnEnemies, spawnPickups, MAP};
+
+  // kick off
+  generateMap(); start(true);
+})();
+</script>
+</body>
+</html>
